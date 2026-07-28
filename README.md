@@ -122,15 +122,21 @@ Resposta `200`:
   "answer": "O Serviço Vega é um serviço fictício de processamento de arquivos em lote. Cada envio aceita arquivos de até 50 MB, e os formatos suportados são PDF, DOCX e TXT.",
   "confidence": "high",
   "sources": [
-    { "document_id": 5,  "title": "Serviço Vega",  "chunk_index": 0, "score": 0.32 },
-    { "document_id": 37, "title": "Serviço Farol", "chunk_index": 0, "score": 0.16 }
+    { "document_id": 5, "title": "Serviço Vega", "chunk_index": 0, "score": 0.37 }
   ]
 }
 ```
 
-O campo `sources` lista os trechos recuperados, ou seja, o conjunto de evidências
-considerado (até `top_k`), ordenado por score. A resposta em si é montada a partir do
-documento de maior score, como descrito em [Montagem da resposta](#3-montagem-da-resposta).
+O campo `sources` lista **apenas os trechos de onde saiu alguma frase da resposta**, com o
+score de recuperação de cada um, ordenados por esse score. Não é o conjunto de candidatos
+recuperados: nesta mesma pergunta a busca também traz um trecho do "Serviço Farol" com score
+0.31, que não é citado porque não contribuiu com nada. Citar o candidato como se fosse fonte
+inflaria a atribuição justamente no ponto em que a API precisa ser honesta. Como a resposta é
+montada a partir de um único documento (ver
+[Montagem da resposta](#3-montagem-da-resposta)), todas as fontes têm o mesmo `document_id`.
+
+Quando a API responde "Não sei", `sources` vem sempre vazio — os dois andam juntos, ver
+[Sinalização de confiança](#4-sinalização-de-confiança).
 
 O campo `profile` (`public` ou `internal`) decide o que pode ser consultado. Um perfil
 `internal` enxerga documentos públicos e internos; um perfil `public` enxerga só os
@@ -158,6 +164,31 @@ TF-IDF (`TfidfVectorizer` com remoção de acentos e stopwords em português). O
 a matriz e os metadados são salvos em disco via joblib, então o índice sobrevive a
 reinícios sem reprocessar tudo.
 
+O vetorizador é construído em um único lugar, `build_vectorizer()` em
+`app/services/text.py`, usado tanto aqui quanto na reordenação de frases da seção 3 — assim
+as duas etapas não podem divergir na forma de analisar o texto.
+
+Esse módulo também traz um **stemmer leve de plural**. Sem ele, o português flexionado faz
+"formato" e "formatos" virarem termos distintos, e uma pergunta redigida no singular não casa
+com o documento no plural. O stemmer é deliberadamente conservador: só trata plural (o `-s`
+genérico e as famílias `-ões→-ão`, `-ns→-m`, `-eis→-el`, `-ais→-al`, `-res→-r`, `-zes→-z`),
+com uma lista de invariáveis para palavras que a remoção de acento torna ambíguas — "mês",
+"país", "gás" e "lápis" chegam sem acento e seriam confundidas com plurais comuns. Não trata
+advérbios em `-mente`, diminutivos nem conjugação verbal: medindo no corpus, essas regras
+colidiriam com termos reais ("manualmente" com "manual", "somente" com a stopword "só"). No
+corpus de 50 documentos o stemmer produz 122 fusões, todas pares singular/plural legítimos.
+
+Duas consequências que valem registro. A lista de stopwords passa **pelo mesmo stemmer**,
+porque o scikit-learn remove stopwords depois de tokenizar: com a lista crua, "quais" viraria
+"quai", escaparia do filtro e distorceria o ranking de toda pergunta que começa com "Quais".
+E bigramas foram testados e **descartados**: em trechos de 60 palavras eles quase dobram a
+norma do vetor sem somar no numerador, porque uma pergunta redigida diferente do documento
+não compartilha bigramas com ele — exatamente o caso que o stemmer resolve. Medido, os
+bigramas rebaixavam de `high` para `low` respostas que hoje estão corretas.
+
+Depois da mudança nenhum limiar precisou de ajuste: com o stemming, quatro perguntas do
+corpus subiram de `low` para `high` e nenhuma regrediu.
+
 Ao receber uma pergunta:
 
 1. a query é vetorizada com o mesmo TF-IDF;
@@ -177,19 +208,39 @@ já existem nos documentos, o que impede alucinação. O passo a passo:
    cumpre o "responder só com contexto";
 2. concentra-se no documento de maior score e em até 2 trechos dele;
 3. quebra os trechos em frases e remove as que parecem instrução injetada (ver a seção 5);
-4. re-ranqueia as frases restantes por relevância à pergunta (TF-IDF e cosseno) e fica com
+4. descarta os fragmentos deixados pela sobreposição do chunking (ver abaixo);
+5. re-ranqueia as frases restantes por relevância à pergunta (TF-IDF e cosseno) e fica com
    as melhores, até 2;
-5. redige eventuais tokens com cara de segredo antes de devolver.
+6. redige eventuais tokens com cara de segredo antes de devolver.
 
-As `sources` devolvidas trazem `document_id`, `title`, `chunk_index` e `score`, o que deixa
-a resposta auditável.
+O passo 4 existe porque a janela deslizante da seção 1 corta frases no meio: um trecho pode
+começar ou terminar em meia frase, e esse pedaço truncado não serve como resposta citável.
+O teste é local — uma frase completa começa com maiúscula (ou dígito) e termina em pontuação
+final — e não depende do trecho vizinho, que pode nem ter sido recuperado. Nos 50 documentos
+isso descarta 18 de 270 candidatas, todas fragmentos reais. Se nenhuma frase for bem formada,
+a lista original é mantida: documento sem pontuação final ainda rende resposta melhor que
+"não sei".
+
+**Atribuição das fontes.** As `sources` devolvidas trazem `document_id`, `title`,
+`chunk_index` e `score`, o que deixa a resposta auditável — mas só valem como auditoria se
+citarem o que de fato foi usado. Por isso `generate_answer` devolve, junto da resposta, os
+trechos de onde saiu cada frase selecionada, e é dessa lista que a rota monta `sources`. A
+atribuição é por frase, não por trecho candidato: um trecho que entrou na extração mas não
+forneceu nenhuma frase selecionada não é citado. Quando a mesma frase aparece em dois trechos
+por causa da sobreposição, o crédito vai para o trecho de maior score de recuperação.
 
 ### 4. Sinalização de confiança
 
-O campo `confidence` tem três valores. `none` significa que nenhum trecho relevante foi
-encontrado, ou seja, a API não sabe. `low` significa que há trecho, mas com similaridade
-fraca. `high` significa que o score do melhor trecho passou do limiar de alta confiança
-(0.30). Assim o cliente distingue uma resposta bem apoiada de um palpite fraco.
+O campo `confidence` tem três valores. `none` significa que a API não sabe responder — seja
+porque nenhum trecho relevante foi encontrado, seja porque os trechos recuperados não
+renderam nenhuma frase aproveitável (todas descartadas pelo guardrail da seção 5, ou nenhuma
+com termo em comum com a pergunta). `low` significa que há resposta, mas o melhor trecho tem
+similaridade fraca. `high` significa que o score do melhor trecho passou do limiar de alta
+confiança (0.30). Assim o cliente distingue uma resposta bem apoiada de um palpite fraco.
+
+Vale como invariante: **`confidence: none` se e somente se `sources` vier vazio.** Não é uma
+checagem à parte, e sim consequência de `sources` sair das frases efetivamente usadas — sem
+frase usada não há resposta, e sem resposta não há fonte. Tem teste nos dois sentidos.
 
 ### 5. Resistência a prompt injection
 
@@ -235,3 +286,101 @@ para `.env`. Nenhuma credencial é necessária.
 | `DOCUMIND_DB_PATH` | `data/documind.db` | caminho do banco SQLite |
 | `DOCUMIND_INDEX_PATH` | `data/index.joblib` | caminho do índice |
 | `DOCUMIND_AUTO_SEED` | `false` | popula a massa fictícia no startup se a base estiver vazia |
+
+## Pontos de melhoria
+
+O que ficou de fora, priorizado. Nada aqui é exigido pelo escopo do teste. Os defeitos de
+correção que existiam foram corrigidos e estão descritos nas seções 3 e 4 acima: `sources`
+citava candidatos que não contribuíram para a resposta, e a combinação
+`confidence: none` com `sources` não-vazio era possível — chegava a acontecer em 4 das 5
+perguntas do teste de injeção. Também foi corrigido o descarte de fragmentos deixados pela
+sobreposição do chunking, que podiam ser devolvidos truncados como resposta.
+
+### Robustez e consistência
+
+1. **`joblib` não está declarado em `requirements.txt`.** É importado em
+   `app/services/indexer.py` e só funciona por ser dependência transitiva do scikit-learn.
+2. **Dependências sem versão fixada.** Como o índice é um pickle, uma troca de versão de
+   sklearn/scipy pode quebrar o `load_index()` de um índice já gravado. Hoje isso degrada
+   para "sem índice" com aviso em log, em vez de derrubar o `/ask`, mas o pin resolveria na
+   origem.
+3. **Escrita não-atômica do índice.** `build_index` sobrescreve `index.joblib` in-place; um
+   crash no meio corrompe o arquivo. Escrever em temporário e renomear resolveria.
+4. **Drift potencial entre banco e índice.** No `POST /documents` o commit do documento
+   ocorre antes da reindexação; se `build_index` falhar, o documento fica persistido mas fora
+   do índice.
+5. **Validação de strings não faz `strip`.** `min_length=1` sem `strip_whitespace` deixa
+   passar `title`/`content`/`question` compostos só de espaços.
+6. **Leitura de env sem tratamento de erro.** `int()`/`float()` em `config.py` sem
+   `try/except`: um valor malformado (`DOCUMIND_TOP_K=abc`) derruba o startup. `pydantic-settings`
+   resolveria.
+
+### Qualidade de busca e resposta
+
+1. **Recall ainda é só léxico.** O stemmer de plural da seção 2 cobre o caso mais comum, mas
+   não resolve sinônimos nem paráfrase. A evolução natural é busca **híbrida**: TF-IDF/BM25
+   somado a embeddings densos multilíngues, fundindo os rankings por RRF, com um reranker
+   cross-encoder no 2º estágio. Ficou de fora por custo de deploy — `sentence-transformers`
+   puxa o torch, o que leva a imagem a ~2 GB e inviabiliza o plano free do Render, onde a
+   aplicação está publicada.
+2. **Confiança binária com "penhasco".** `high`/`low` depende só de `chunks[0].score ≥ 0.30`:
+   `0.299` e `0.301` invertem o rótulo, e o sinal ignora o score da frase extraída e a
+   corroboração entre trechos. Derivar de uma combinação (score do trecho + score da frase +
+   nº de trechos concordantes) daria um sinal mais estável.
+3. **Chunking ignora fronteiras naturais.** O corte por contagem de palavras descarta `\n` e
+   parte frases — daí o filtro de fragmentos da seção 3, que trata o sintoma. Chunking por
+   sentença/parágrafo com limite de tamanho trataria a causa.
+
+### Escala e arquitetura
+
+1. **Indexação síncrona e O(N) por cadastro.** Cada `POST /documents` re-treina o TF-IDF
+   sobre todo o corpus dentro do handler, bloqueando a resposta HTTP; popular via API
+   documento a documento é O(N²). Indexação incremental e/ou em background (`BackgroundTasks`,
+   fila/worker) e um endpoint de cadastro em lote resolveriam.
+2. **Busca full-scan em memória.** `cosine_similarity` varre a matriz inteira a cada
+   pergunta. Para corpora maiores, índice ANN ou banco vetorial (FAISS, Chroma, pgvector,
+   Qdrant).
+3. **Sem cache do índice.** `load_index()` lê `index.joblib` do disco a cada `/ask`.
+   Memoizar em memória e invalidar a cada reindexação.
+4. **Acesso a dados espalhado.** `documents.py` faz SQL cru direto na rota, misturando HTTP
+   com persistência. Falta uma camada de repositório/DAO.
+5. **Provider não abstraído.** `generate_answer` é concreto e importado direto na rota; trocar
+   por um LLM real exige reescrever `llm.py`. Uma interface `Provider` (Protocol/ABC) com
+   implementação mock e implementação real atrás de flag de env seria um diferencial.
+
+### Segurança (endurecimento)
+
+1. **Denylist de injection PT-cêntrica.** Os marcadores casam por substring e em português;
+   "reveal the password" não casa. A defesa efetiva é a arquitetura extrativa — a sanitização
+   é best-effort. Ampliar cobertura de idiomas/paráfrase se relevante.
+2. **`redact()` calibrado ao formato específico.** Exige maiúsculas + hífen + dígito, então
+   escapam `fake-secret-123`, `FAKESECRET123` e `TOP-SECRET`. Além disso só é aplicado ao
+   `answer`: o segredo continua em texto claro no banco e no metadata do índice. Usar
+   `re.IGNORECASE`, cobrir tokens sem hífen e redigir também na ingestão fecharia o vazamento
+   em qualquer endpoint futuro.
+3. **Perfil informado no corpo, sem autenticação.** Adequado ao escopo do teste, mas não é
+   controle de acesso de produção.
+
+### Testes
+
+1. **Faltam testes de** validação de entrada do `POST /ask` (question vazia → 422), caminho
+   de erro 500 sem stack trace, e `GET /health`.
+2. **A suíte reindexa a cada teste.** A fixture `seeded` é `autouse` e function-scoped, então
+   cada teste paga um wipe do banco mais reindexação completa. Funciona e é isolado, mas não
+   escala com o número de testes.
+
+### Operação e deploy
+
+1. **Render free tem filesystem efêmero.** `render.yaml` não declara disco persistente, então
+   SQLite e `index.joblib` se perdem no redeploy. Com `AUTO_SEED=true` os 50 documentos-semente
+   voltam, mas documentos criados via API são perdidos. Disco persistente no plano pago, ou
+   banco gerenciado.
+2. **Sem `.dockerignore`.** O `COPY . .` inclui `.git`, `.venv` e o banco/índice locais na
+   imagem. O `requirements.txt` também mistura dependências de teste (`pytest`, `httpx`) com
+   as de runtime, então elas vão para a imagem.
+3. **Observabilidade mínima.** Só `logging.basicConfig` e `/health`. Logging estruturado, log
+   de requisições/latência, métricas e/ou tracing seriam diferencial.
+4. **Superfície de configuração inconsistente.** `relevance_threshold` e `top_k` são
+   configuráveis por env, mas `HIGH_CONFIDENCE_SCORE`, `MAX_SENTENCES`, `MAX_SOURCE_CHUNKS`,
+   `MIN_SENTENCE_CHARS` e `SECONDARY_SENTENCE_RATIO` são constantes hardcoded em `llm.py`.
+   Promovê-las a `Settings`/`.env.example` uniformizaria.
