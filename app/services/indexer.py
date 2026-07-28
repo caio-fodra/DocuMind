@@ -2,30 +2,17 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 import joblib
-from sklearn.feature_extraction.text import TfidfVectorizer
 
 from app.config import settings
 from data.database import get_connection
 from app.services.chunking import chunk_text
+from app.services.text import build_vectorizer
 
-# Stopwords para reduzir ruído.
-PORTUGUESE_STOP_WORDS = [
-    "a", "ao", "aos", "aquela", "aquelas", "aquele", "aqueles", "aquilo", "as",
-    "ate", "com", "como", "da", "das", "de", "dela", "delas", "dele", "deles",
-    "depois", "do", "dos", "e", "ela", "elas", "ele", "eles", "em", "entre",
-    "era", "eram", "essa", "essas", "esse", "esses", "esta", "estas", "este",
-    "estes", "eu", "foi", "foram", "ha", "isso", "isto", "ja", "la", "lhe",
-    "lhes", "mais", "mas", "me", "mesmo", "meu", "meus", "minha", "minhas",
-    "muito", "na", "nao", "nas", "nem", "no", "nos", "nossa", "nossas", "nosso",
-    "nossos", "num", "numa", "o", "os", "ou", "para", "pela", "pelas", "pelo",
-    "pelos", "por", "qual", "quais", "quando", "que", "quem", "sao", "se",
-    "sem", "sempre", "sendo", "ser", "seu", "seus", "so", "sob", "sobre", "sua",
-    "suas", "tambem", "te", "tem", "tinha", "tu", "tua", "tuas", "um", "uma",
-    "umas", "uns", "voce", "voces",
-]
+logger = logging.getLogger(__name__)
 
 
 def reindex_document(document_id: int) -> int:
@@ -72,10 +59,7 @@ def build_index() -> int:
         return 0
 
     corpus = [r["content"] for r in rows]
-    vectorizer = TfidfVectorizer(
-        strip_accents="unicode",
-        stop_words=PORTUGUESE_STOP_WORDS,
-    )
+    vectorizer = build_vectorizer()
     matrix = vectorizer.fit_transform(corpus)
 
     metadata = [
@@ -101,7 +85,19 @@ def build_index() -> int:
 def load_index() -> dict[str, Any] | None:
     if not settings.index_path.exists():
         return None
-    return joblib.load(settings.index_path)
+    try:
+        return joblib.load(settings.index_path)
+    except Exception:
+        # O pickle guarda o tokenizer por referência ("app.services.text.tokenize"),
+        # então um índice antigo pode ficar ilegível se o módulo mudar de nome.
+        # Melhor degradar para "sem índice" — e retrieve() já trata None — do que
+        # devolver 500 no /ask. Reindexe com `python -m app.indexer`.
+        logger.warning(
+            "Índice em %s ilegível; tratando como ausente. Reindexe.",
+            settings.index_path,
+            exc_info=True,
+        )
+        return None
 
 
 def reindex_all() -> tuple[int, int]:

@@ -13,7 +13,9 @@ router = APIRouter(tags=["ask"])
 @router.post("/ask", response_model=AskResponse)
 def ask(payload: AskRequest) -> AskResponse:
     chunks = retrieve(payload.question, payload.profile)
-    answer, confidence = generate_answer(payload.question, chunks)
+    result = generate_answer(payload.question, chunks)
+    # `sources` sai de result.used_chunks, não de `chunks`: só o que contribuiu
+    # com alguma frase da resposta é citado como fonte.
     sources = [
         Source(
             document_id=chunk.document_id,
@@ -21,6 +23,8 @@ def ask(payload: AskRequest) -> AskResponse:
             chunk_index=chunk.chunk_index,
             score=chunk.score,
         )
-        for chunk in chunks
+        for chunk in result.used_chunks
     ]
-    return AskResponse(answer=answer, confidence=confidence, sources=sources)
+    return AskResponse(
+        answer=result.answer, confidence=result.confidence, sources=sources
+    )
