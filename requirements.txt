@@ -1,7 +1,13 @@
-fastapi
-uvicorn[standard]
-pydantic
-scikit-learn
-python-dotenv
-pytest
-httpx
+# Dependências do DocuMind — versões fixadas em 2026-12-09 (verificadas no PyPI).
+# Python 3.11+ (fastapi 0.165 e scikit-learn 1.9.1 exigem >=3.11; o Dockerfile usa python:3.11-slim).
+# joblib é dependência direta: importado em app/services/indexer.py (antes só transitiva do sklearn).
+# pytest e httpx são usados pelos testes (TestClient); o README já registra que misturá-los
+# às dependências de runtime na imagem Docker é um ponto de melhoria.
+fastapi==0.165.2
+uvicorn[standard]==0.55.0
+pydantic==2.14.4
+scikit-learn==1.9.1
+joblib==1.6.0
+python-dotenv==1.2.4
+pytest==9.2.0
+httpx==0.29.0
