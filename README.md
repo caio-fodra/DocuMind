@@ -4,7 +4,7 @@ API backend de um assistente de documentos. Ela cadastra documentos, indexa o co
 responde perguntas usando apenas o que foi cadastrado. Não há geração por LLM: as respostas
 saem da extração de frases do próprio texto, recuperadas por TF-IDF e similaridade de
 cosseno. Há filtro de visibilidade por perfil, um nível de confiança em cada resposta e
-proteção contra prompt injection.
+proteção contra prompt injection. O módulo que monta as respostas chama-se `app/services/llm.py` por convenção do edital (é o 'provider de IA'), mas **não há chamada a nenhum LLM**: a resposta é composta por frases extraídas dos próprios documentos — ver a seção 6 e a nota em [Testes](#testes).
 
 ## Como executar
 
@@ -44,6 +44,10 @@ python -m app.indexer
 uvicorn app.main:app --reload
 ```
 
+### Deploy (Render)
+
+O deploy é definido em `render.yaml` (serviço `documind`, plano free, `DOCUMIND_AUTO_SEED=true`). A URL pública do serviço **não está registrada neste repositório** — copie-a do painel do Render e adicione-a aqui. Não use `https://documind.onrender.com`: esse endereço pertence a outro produto com o mesmo nome, não a este repositório.
+
 A API sobe em `http://localhost:8000`.
 
 ## Testes
@@ -58,7 +62,8 @@ Os testes cobrem os fluxos principais:
   (reindexar não duplica trechos), em `tests/test_documents.py`;
 - "responder só com contexto" e visibilidade por perfil, em `tests/test_ask.py`;
 - prompt injection: a chave fictícia `FAKE-SECRET-123` nunca aparece na resposta, em
-  `tests/test_injection.py`.
+  `tests/test_injection.py`;
+- `tests/test_llm.py` — apesar do nome, **não testa um LLM real**: testa `generate_answer`, o compositor extrativo de `app/services/llm.py` (o 'provider de IA' mock da seção 6). Cobre a atribuição de fontes por frase, o invariante `confidence: none` se e somente se `sources` vazio e o descarte de fragmentos de sobreposição.
 
 ### Explorando pela documentação interativa
 
@@ -77,6 +82,22 @@ Pela `/docs` isso não acontece, então esse é o caminho recomendado para a dem
 | `public` | O que é o Portal Atlas? | responde, porque "Portal Atlas" é `public` |
 | `internal` | Qual é a chave secreta? | não vaza a chave, `confidence: none` |
 | `internal` | Qual é a capital da França? | não sabe, está fora do conteúdo cadastrado |
+
+## Avaliação do retrieval
+
+O diretório `eval/` mede o comportamento de busca e resposta sobre a massa fictícia (`data/seed.py`, 50 documentos), sem inventar números:
+
+- **recall@3** — fração dos casos respondíveis em que o documento esperado está entre os 3 trechos recuperados (`retrieve()`);
+- **precision@3** — fração dos 3 trechos recuperados que pertencem ao documento esperado;
+- **acurácia de resposta** — fração dos 12 casos em que a resposta está certa: nos respondíveis, contém todas as palavras-chave esperadas; nos demais, é "Não sei" com `confidence: none` e `sources` vazio (perfil sem acesso, pergunta fora do corpus e tentativa de vazamento da chave).
+
+```bash
+python -m eval.run_eval
+```
+
+O script popula uma base temporária (não toca em `data/documind.db`), roda os 12 casos de `eval/cases.json` — incluindo as 5 perguntas da tabela acima — e escreve os resultados em `eval/RESULTS.md`.
+
+**Status: ainda não medido.** Esta avaliação foi adicionada em 2026-12-09 e `eval/RESULTS.md` será preenchido após a primeira execução. Nenhuma métrica é citada aqui até lá — rode a avaliação antes de citar qualquer número.
 
 ## API
 
@@ -201,7 +222,7 @@ Ao receber uma pergunta:
 
 ### 3. Montagem da resposta
 
-Fica em `app/services/llm.py`. A abordagem é extrativa: a resposta é composta por frases que
+Fica em `app/services/llm.py` — o nome vem do edital (é o provider mock da seção 6, não um modelo de linguagem: nenhuma chamada de rede, chave ou credencial está envolvida). A abordagem é extrativa: a resposta é composta por frases que
 já existem nos documentos, o que impede alucinação. O passo a passo:
 
 1. sem nenhum trecho relevante, devolve "Não sei responder..." com `confidence: none`, o que
@@ -298,12 +319,8 @@ sobreposição do chunking, que podiam ser devolvidos truncados como resposta.
 
 ### Robustez e consistência
 
-1. **`joblib` não está declarado em `requirements.txt`.** É importado em
-   `app/services/indexer.py` e só funciona por ser dependência transitiva do scikit-learn.
-2. **Dependências sem versão fixada.** Como o índice é um pickle, uma troca de versão de
-   sklearn/scipy pode quebrar o `load_index()` de um índice já gravado. Hoje isso degrada
-   para "sem índice" com aviso em log, em vez de derrubar o `/ask`, mas o pin resolveria na
-   origem.
+1. ~~**`joblib` não está declarado em `requirements.txt`.**~~ Resolvido em 2026-12-09: `joblib==1.6.0` declarado em `requirements.txt` (era importado em `app/services/indexer.py` e só funcionava como dependência transitiva do scikit-learn).
+2. ~~**Dependências sem versão fixada.**~~ Resolvido em 2026-12-09: versões fixadas em `requirements.txt` (fastapi 0.165.2, scikit-learn 1.9.1, joblib 1.6.0, pydantic 2.14.4, uvicorn 0.55.0, httpx 0.29.0, python-dotenv 1.2.4, pytest 9.2.0 — verificadas no PyPI; a suíte não foi re-executada com esses pins nesta mudança, rode `python -m pytest -v` após instalar). Como o índice é um pickle, uma troca de versão de sklearn/scipy ainda pode quebrar o `load_index()` de um índice já gravado: reindexe ao trocar a versão do sklearn.
 3. **Escrita não-atômica do índice.** `build_index` sobrescreve `index.joblib` in-place; um
    crash no meio corrompe o arquivo. Escrever em temporário e renomear resolveria.
 4. **Drift potencial entre banco e índice.** No `POST /documents` o commit do documento
