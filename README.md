@@ -1,5 +1,7 @@
 # DocuMind
 
+[![CI](https://github.com/caio-fodra/DocuMind/actions/workflows/ci.yml/badge.svg)](https://github.com/caio-fodra/DocuMind/actions/workflows/ci.yml)
+
 API backend de um assistente de documentos. Ela cadastra documentos, indexa o conteúdo e
 responde perguntas usando apenas o que foi cadastrado. Não há geração por LLM: as respostas
 saem da extração de frases do próprio texto, recuperadas por TF-IDF e similaridade de
