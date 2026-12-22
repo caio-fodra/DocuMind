@@ -95,11 +95,16 @@ def _extract_answer(
 
     try:
         vectorizer = build_vectorizer()
-        matrix = vectorizer.fit_transform([question, *sentences])
+        analyze = vectorizer.build_analyzer()
+        title_terms = set(analyze(chunks[0].title))
+        focus = " ".join(t for t in analyze(question) if t not in title_terms)
+        matrix = vectorizer.fit_transform([question, focus, *sentences])
     except ValueError:
         return "", ()
 
-    scores = cosine_similarity(matrix[0], matrix[1:])[0]
+    scores = cosine_similarity(matrix[1], matrix[2:])[0]
+    if not scores.any():
+        scores = cosine_similarity(matrix[0], matrix[2:])[0]
     ranked = sorted(range(len(sentences)), key=lambda i: scores[i], reverse=True)
 
     top_score = scores[ranked[0]]
@@ -114,7 +119,7 @@ def _extract_answer(
         if selected and scores[i] < SECONDARY_SENTENCE_RATIO * top_score:
             break
         sentence = sentences[i]
-        if sentence not in selected:
+        if not any(sentence in chosen for chosen in selected):
             selected.append(sentence)
             # Atribuição por frase: o trecho só é citado se a frase veio dele.
             used.add(origins[i])

@@ -1,4 +1,4 @@
-# Processamento de texto compartilhado: stopwords, stemmer de plural e a construção
+# Processamento de texto compartilhado: stopwords, stemmer e a construção
 # do TF-IDF. É o único ponto que monta o vetorizador, usado tanto na indexação
 # (app/services/indexer.py) quanto na reordenação de frases (app/services/llm.py),
 # então as duas etapas não podem divergir.
@@ -34,6 +34,7 @@ PORTUGUESE_STOP_WORDS = [
 # token não termina em "s" — logo stem(stem(t)) == stem(t). É isso que evita o
 # aviso "stop_words may be inconsistent" do sklearn. Tem teste.
 
+_MIN_AMENTO_LEN = 9
 _MIN_LEN = 3  # tokens de até 3 letras nunca mudam ("mes", "gas", "nos", "uns")
 
 # Invariáveis/ambíguas após remoção de acento: passam intactas porque uma regra
@@ -61,7 +62,14 @@ _PLURAL_RULES: tuple[tuple[str, str, int], ...] = (
 
 
 def stem(token: str) -> str:
-    """Reduz um token ao radical de plural. Idempotente."""
+    """Reduz plural e a nominalização -amento ao radical. Idempotente."""
+    token = _singular(token)
+    if token.endswith("amento") and len(token) >= _MIN_AMENTO_LEN:
+        return token.removesuffix("mento") + "r"
+    return token
+
+
+def _singular(token: str) -> str:
     if len(token) <= _MIN_LEN or token in _INVARIANT_WORDS or not token.endswith("s"):
         return token
     for suffix, replacement, min_prefix in _PLURAL_RULES:

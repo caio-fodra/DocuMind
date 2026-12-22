@@ -154,3 +154,40 @@ def test_resposta_sem_pontuacao_final_ainda_e_usada():
     assert result.answer == chunk.content
     assert result.confidence is Confidence.high
     assert result.used_chunks == (chunk,)
+
+
+def test_nome_do_documento_nao_decide_a_frase():
+    resposta = "O cancelamento é permitido até 2 horas antes do horário marcado."
+    chunk = RetrievedChunk(
+        1, "App Helios", 0,
+        f"O App Helios é um aplicativo fictício de agendamento de reuniões. {resposta}",
+        0.39,
+    )
+
+    result = generate_answer("Até quando posso cancelar no App Helios?", [chunk])
+
+    assert result.answer == resposta
+
+
+def test_pergunta_so_com_o_nome_do_documento_usa_a_apresentacao():
+    apresentacao = "O Portal Atlas é um sistema fictício de consulta de indicadores."
+    chunk = RetrievedChunk(
+        1, "Portal Atlas", 0, f"{apresentacao} As exportações são CSV e JSON.", 0.23
+    )
+
+    result = generate_answer("O que é o Portal Atlas?", [chunk])
+
+    assert result.answer == apresentacao
+
+
+def test_pedaco_da_frase_escolhida_nao_se_repete():
+    frase = "O limite é de 10.000 registros por exportação."
+    primeiro = RetrievedChunk(1, "Portal Atlas", 0, frase, 0.40)
+    segundo = RetrievedChunk(1, "Portal Atlas", 1, "10.000 registros por exportação.", 0.20)
+
+    result = generate_answer(
+        "Qual o limite de registros por exportação do Portal Atlas?", [primeiro, segundo]
+    )
+
+    assert result.answer == frase
+    assert result.used_chunks == (primeiro,)

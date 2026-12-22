@@ -65,6 +65,13 @@ _IRREGULARES = {
     "raizes": "raiz",
 }
 
+_NOMINALIZACOES = {
+    "cancelamento": "cancelar",
+    "cancelamentos": "cancelar",
+    "processamento": "processar",
+    "lamento": "lamento",
+}
+
 # Palavras que não podem ser tocadas: uma regra as levaria a colidir com outra
 # palavra existente, ou o "s" final não é marca de plural.
 _INVARIAVEIS = [
@@ -97,6 +104,11 @@ def test_stem_plurais_irregulares():
         assert stem(token) == expected, token
 
 
+def test_stem_nominalizacao_vira_verbo():
+    for token, expected in _NOMINALIZACOES.items():
+        assert stem(token) == expected, token
+
+
 def test_stem_preserva_palavras_invariaveis():
     for token in _INVARIAVEIS:
         assert stem(token) == token, token
@@ -121,6 +133,7 @@ def test_stem_e_idempotente():
     todos = [
         *_REGULARES,
         *_IRREGULARES,
+        *_NOMINALIZACOES,
         *_INVARIAVEIS,
         *_IMPRECISOES_ACEITAS,
         *PORTUGUESE_STOP_WORDS,
