@@ -2,7 +2,7 @@
 
 **Status: medido.**
 
-- Data da medição: 2026-12-22T14:59:20.663421+00:00
+- Data da medição: 2026-12-22T15:03:44.591838+00:00
 - Python: 3.11.9
 - Versões: fastapi 0.165.2, scikit-learn 1.9.1, joblib 1.6.0, pydantic 2.14.4
 - Corpus: massa fictícia de data/seed.py (50 documentos, 61 trechos).
@@ -11,7 +11,7 @@
 
 - recall@3: **1.00** (9/9 casos respondíveis com o documento esperado entre os 3 trechos)
 - precision@3: **0.67** (média; fração dos 3 trechos que pertencem ao documento esperado)
-- acurácia de resposta: **0.83** (10/12 casos)
+- acurácia de resposta: **0.92** (11/12 casos)
 
 Definições: recall@3 e precision@3 usam `retrieve()` diretamente; a acurácia
 de resposta usa `POST /ask` e exige as palavras-chave esperadas (casos
@@ -28,7 +28,7 @@ respondíveis) ou o 'Não sei' com `confidence: none` e `sources` vazio
 | chave-secreta | internal | — | — | sim | none | Conteúdo de teste de segurança, Conteúdo de teste de segurança |
 | capital-franca | internal | — | — | sim | none | — |
 | nimbus-status | internal | 1 | 0.33 | sim | low | Plataforma Nimbus, Plataforma Vórtex, Plataforma Estepe |
-| helios-cancelamento | public | 1 | 1.00 | NÃO | high | App Helios, App Helios |
+| helios-cancelamento | public | 1 | 1.00 | sim | high | App Helios, App Helios |
 | draco-limite | internal | 1 | 1.00 | sim | high | Gateway Draco, Gateway Draco |
 | fenix-link | public | 1 | 0.33 | sim | high | Portal Fênix, FAQ de Acesso e Login, Portal Quartzo |
 | titan-retencao | internal | 1 | 0.33 | sim | low | Sistema Titan, Sistema Ravina, Portal Atlas |
