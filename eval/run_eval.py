@@ -172,8 +172,7 @@ def main() -> int:
     lines.append("")
 
     out = ROOT / "eval" / "RESULTS.md"
-    out.write_text("
-".join(lines), encoding="utf-8")
+    out.write_text("\n".join(lines), encoding="utf-8")
 
     print(f"recall@3: {recall_at_3:.2f} | precision@3: {precision_at_3:.2f} | acurácia: {accuracy:.2f}")
     for r in rows:
